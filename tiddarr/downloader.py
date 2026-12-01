@@ -135,6 +135,8 @@ def _settle_duplicate_release(album: dict, lines: list[str], expected: int):
     count for the album, and the single would stay missing and be queued again
     every hour.
     """
+    if _settle_shared_folder(album):
+        return
     if (album.get("type") or "").upper() not in ("SINGLE", "EP"):
         return
     exists = sum(1 for l in lines if l.lstrip().startswith("Exists "))
@@ -142,6 +144,29 @@ def _settle_duplicate_release(album: dict, lines: list[str], expected: int):
     if exists >= expected and row and row["track_files"] < expected:
         db.run("UPDATE albums SET monitored=0 WHERE id=?", (album["id"],))
         log.info("album %s: all tracks already in the library, no longer monitored", album["id"])
+
+
+def _settle_shared_folder(album: dict) -> bool:
+    """Hide a release whose folder already belongs to another album row.
+
+    Tidal often lists the same release several times (re-uploads with the
+    same title and year, or a single named like its album). They all map to
+    one folder, the scan links it to only one row, and the others would stay
+    "missing" forever, re-queued on every run. Treat them as the duplicates
+    they are, the same way the artist refresh hides duplicate editions.
+    """
+    row = db.one("SELECT folder, track_files, artist_id FROM albums WHERE id=?", (album["id"],))
+    if not row or row["folder"] or row["track_files"]:
+        return False
+    folder = library.album_dir({"folder": db.one("SELECT folder FROM artists WHERE id=?", (row["artist_id"],))["folder"]}, {**album, "folder": None})
+    owner = db.one(
+        "SELECT id FROM albums WHERE folder=? AND id<>? AND track_files>0", (folder, album["id"])
+    )
+    if not owner:
+        return False
+    db.run("UPDATE albums SET monitored=0, hidden=1 WHERE id=?", (album["id"],))
+    log.info("album %s: same folder as album %s, hidden as duplicate", album["id"], owner["id"])
+    return True
 
 
 def _run(job: dict):

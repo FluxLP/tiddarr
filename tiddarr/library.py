@@ -28,7 +28,9 @@ def clean(text: str) -> str:
     """Same rules tiddl applies to every path segment."""
     text = re.sub(r'[\\/:"*?<>|]+', "", text or "")
     text = re.sub(r"\.{2,}", ".", text)
-    text = text.rstrip(" .")
+    # A leading dot ("...Baby One More Time") would make the folder hidden,
+    # and hidden folders are skipped by the scan: the album never shows up.
+    text = text.strip(" .")
     text = re.sub(r"\s{2,}", " ", text).strip()
     return text or "_"
 
